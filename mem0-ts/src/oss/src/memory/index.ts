@@ -125,15 +125,19 @@ function rejectTopLevelEntityParams(
  * - Trims leading/trailing whitespace
  * - Rejects empty or whitespace-only strings
  * - Rejects strings containing internal whitespace
- * @returns The trimmed entity ID, or undefined if input is undefined
+ * - Coerces non-string values (e.g. numeric primary keys) to string
+ * @param value Entity ID value, or undefined/null to skip
+ * @param name Human-readable field name for error messages
+ * @returns The trimmed entity ID, or undefined if input is undefined or null
  * @throws Error if entity ID is invalid
  */
 function validateAndTrimEntityId(
   value: string | undefined,
   name: string,
 ): string | undefined {
-  if (value === undefined) return undefined;
-  const trimmed = value.trim();
+  if (value === undefined || value === null) return undefined;
+  const strValue = String(value);
+  const trimmed = strValue.trim();
   if (trimmed === "") {
     throw new Error(
       `Invalid ${name}: cannot be empty or whitespace-only. Provide a valid identifier.`,
