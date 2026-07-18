@@ -38,19 +38,44 @@ export class AnthropicLLM implements LLM {
     const systemMessage = messages.find((msg) => msg.role === "system");
     const otherMessages = messages.filter((msg) => msg.role !== "system");
 
-    const params: Anthropic.MessageCreateParamsNonStreaming = {
-      model: this.model,
-      messages: otherMessages.map((msg) => ({
+    // Track whether we are prefilling the assistant to steer JSON output.
+    // When responseFormat is json_object, append a prefill message to
+    // nudge the model into producing raw JSON without markdown fences.
+    let jsonPrefill = false;
+    const systemParts: string[] = [];
+    if (typeof systemMessage?.content === "string" && systemMessage.content) {
+      systemParts.push(systemMessage.content);
+    }
+
+    if (responseFormat?.type === "json_object") {
+      const jsonInstruction =
+        "\n\nYou must respond with valid JSON only, with no other text.";
+      systemParts.push(jsonInstruction);
+      jsonPrefill = true;
+    }
+
+    const system = systemParts.length > 0 ? systemParts.join("") : undefined;
+
+    const anthropicMessages: Anthropic.MessageParam[] = otherMessages.map(
+      (msg) => ({
         role: msg.role as "user" | "assistant",
         content:
           typeof msg.content === "string"
             ? msg.content
             : msg.content.image_url.url,
-      })),
-      system:
-        typeof systemMessage?.content === "string"
-          ? systemMessage.content
-          : undefined,
+      }),
+    );
+
+    // Prefill with opening brace so the model continues in JSON mode
+    // (parity with the Python json_object fix in #5820).
+    if (jsonPrefill) {
+      anthropicMessages.push({ role: "assistant", content: "{" });
+    }
+
+    const params: Anthropic.MessageCreateParamsNonStreaming = {
+      model: this.model,
+      messages: anthropicMessages,
+      system,
       max_tokens: this.maxTokens,
     };
 
@@ -89,7 +114,10 @@ export class AnthropicLLM implements LLM {
 
     const firstBlock = response.content[0];
     if (firstBlock.type === "text") {
-      return firstBlock.text;
+      // Re-prepend the prefill brace so callers receive a complete JSON
+      // payload.  extractJson() is robust against leading non-JSON
+      // characters, but a complete payload is the safer default.
+      return jsonPrefill ? "{" + firstBlock.text : firstBlock.text;
     } else {
       throw new Error("Unexpected response type from Anthropic API");
     }
